@@ -1,0 +1,54 @@
+        content = f'''<div class="pagehead"><div><h1>Общие ресурсы</h1><div class="sub">Помещения, оборудование и рабочие места организации.</div></div><a class="btn secondary" href="/export?entity=resources&format=csv">Экспорт CSV</a></div><section class="card"><form class="filters" method="get"><div class="field search"><label>Поиск по названию и расположению</label><input name="q" value="{esc(search)}" placeholder="Введите часть названия"></div><div class="field"><label>Тип ресурса</label><select name="type">{type_opts}</select></div><button class="btn">Найти</button><a class="btn secondary" href="/resources">Сбросить</a></form></section>{admin_form}<section class="card"><div class="sub smalltext" style="margin-bottom:10px">Найдено ресурсов: {len(rows)}</div><div class="tablewrap"><table><thead><tr><th>Наименование</th><th>Тип</th><th>Местоположение</th><th>Вместимость</th><th>Действия</th></tr></thead><tbody>{body_rows or '<tr><td colspan="5"><div class="empty">Активные ресурсы не найдены.</div></td></tr>'}</tbody></table></div></section>'''
+        return self.send_html(page("Ресурсы", content, user, "/resources", msg, kind))
+
+    def save_resource(self, user, form):
+        if not self.require_admin(user): return
+        raw_id = form.get("id", "").strip()
+        name = (form.get("name") or "").strip()
+        resource_type = (form.get("resource_type") or "").strip()
+        location = (form.get("location") or "").strip()
+        description = (form.get("description") or "").strip()[:500]
+        try: capacity = int(form.get("capacity", "1"))
+        except ValueError: capacity = 0
+        if len(name) < 3 or len(name) > 120 or len(resource_type) < 2 or not 1 <= capacity <= 1000:
+            return self.redirect("/resources?" + urlencode({"msg":"Проверьте название, тип и вместимость ресурса.","kind":"err"}))
+        with db() as conn:
+            if raw_id.isdigit():
+                conn.execute("UPDATE resources SET name=?,resource_type=?,location=?,capacity=?,description=?,updated_at=? WHERE id=?",(name,resource_type,location,capacity,description,now_str(),int(raw_id)))
+                rid=int(raw_id); action="Изменение ресурса"
+            else:
+                cur=conn.execute("INSERT INTO resources(name,resource_type,location,capacity,description) VALUES(?,?,?,?,?)",(name,resource_type,location,capacity,description))
+                rid=cur.lastrowid; action="Добавление ресурса"
+        record_audit(self,user,action,"resources",rid,name)
+        return self.redirect("/resources?"+urlencode({"msg":"Данные ресурса сохранены.","kind":"ok"}))
+
+    def delete_resource(self, user, form):
+        if not self.require_admin(user): return
+        rid=form.get("id","")
+        if not rid.isdigit(): return self.redirect("/resources")
+        with db() as conn:
+            count=conn.execute("SELECT COUNT(*) c FROM bookings WHERE resource_id=? AND status='Подтверждено' AND booking_date>=date('now','localtime')",(int(rid),)).fetchone()["c"]
+            if count:
+                return self.redirect("/resources?"+urlencode({"msg":"Нельзя скрыть ресурс с действующими будущими бронированиями.","kind":"err"}))
+            conn.execute("UPDATE resources SET is_active=0,updated_at=? WHERE id=?",(now_str(),int(rid)))
+        record_audit(self,user,"Деактивация ресурса","resources",int(rid))
+        return self.redirect("/resources?"+urlencode({"msg":"Ресурс скрыт из списка активных.","kind":"ok"}))
+
+    def users_page(self, user, q, msg="", kind="info"):
+        search=(q.get("q",[""])[0] or "").strip()
+        rows=query_all("""SELECT u.*,r.name role_name FROM users u JOIN roles r ON r.id=u.role_id
+            WHERE (?='' OR u.full_name LIKE ? OR u.email LIKE ?) ORDER BY u.created_at DESC""",(search,f"%{search}%",f"%{search}%"))
+        table=""
+        for r in rows:
+            role_opts=''.join(f'<option value="{role["id"]}" {"selected" if role["id"]==r["role_id"] else ""}>{esc(role["name"])}</option>' for role in query_all("SELECT * FROM roles ORDER BY id"))
+            disabled = ("disabled" if r["id"]==user["id"] else "")
+            table+=f'''<tr><td colspan="2"><form method="post" action="/admin/users/save" class="formgrid" style="gap:6px;grid-template-columns:1fr 1fr"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]['csrf'])}"><input type="hidden" name="id" value="{r['id']}"><input name="full_name" aria-label="Ф.И.О." value="{esc(r['full_name'])}" required maxlength="120" style="min-width:130px;padding:7px"><input type="email" name="email" aria-label="Email" value="{esc(r['email'])}" required style="min-width:160px;padding:7px"><select name="role_id" style="min-width:140px;padding:7px">{role_opts}</select><button class="btn secondary small">Сохранить</button></form></td><td><span class="badge {'green' if r['is_active'] else 'red'}">{'Активна' if r['is_active'] else 'Заблокирована'}</span></td><td>{esc(r['created_at'])}</td><td><form method="post" action="/admin/users/active"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]['csrf'])}"><input type="hidden" name="id" value="{r['id']}"><button class="btn {'danger' if r['is_active'] else 'soft'} small" {disabled}>{'Заблокировать' if r['is_active'] else 'Активировать'}</button></form></td></tr>'''
+        content=f'''<div class="pagehead"><div><h1>Пользователи</h1><div class="sub">Управление учётными записями, ролями и доступом.</div></div></div><section class="card"><form class="filters" method="get"><div class="field search"><label>Поиск по имени или почте</label><input name="q" value="{esc(search)}" placeholder="Фамилия или email"></div><button class="btn">Найти</button><a class="btn secondary" href="/admin/users">Сбросить</a></form></section><section class="card"><div class="tablewrap"><table><thead><tr><th>Пользователь</th><th>Роль</th><th>Состояние</th><th>Создана</th><th>Доступ</th></tr></thead><tbody>{table or '<tr><td colspan="5"><div class="empty">Пользователи не найдены.</div></td></tr>'}</tbody></table></div><div class="notice smalltext">Самостоятельная регистрация создаёт роль «Пользователь». Назначение администратора выполняется только из этой панели.</div></section>'''
+        return self.send_html(page("Пользователи",content,user,"/admin/users",msg,kind))
+
+    def save_user(self,user,form):
+        uid=form.get("id","")
+        full_name=(form.get("full_name") or "").strip()
+        email=(form.get("email") or "").strip().lower()
+        role=form.get("role_id","")
+        if not uid.isdigit() or not role.isdigit() or len(full_name)<2 or len(full_name)>120 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",email):
