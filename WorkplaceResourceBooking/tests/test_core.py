@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import database
+import app as workplace_app
 from domain import ValidationError, intervals_overlap, validate_booking
 from security import hash_password, verify_password
 
@@ -21,6 +22,38 @@ class SecurityTests(unittest.TestCase):
     def test_short_password_is_rejected(self):
         with self.assertRaises(ValueError):
             hash_password("12345")
+
+
+class SessionSecurityTests(unittest.TestCase):
+    def setUp(self):
+        self.sid = "test-session"
+        self.old_session = workplace_app.SESSIONS.get(self.sid)
+        workplace_app.SESSIONS[self.sid] = {"user_id": 42, "csrf": "old-token", "created": 1}
+
+    def tearDown(self):
+        if self.old_session is None:
+            workplace_app.SESSIONS.pop(self.sid, None)
+        else:
+            workplace_app.SESSIONS[self.sid] = self.old_session
+
+    def test_inactive_user_session_is_revoked(self):
+        handler = workplace_app.WorkplaceHandler.__new__(workplace_app.WorkplaceHandler)
+        handler.sid = self.sid
+        handler.ensure_session = lambda: workplace_app.SESSIONS[self.sid]
+        with patch("app.get_user_by_id", return_value={"id": 42, "is_active": 0}):
+            self.assertIsNone(handler.current_user())
+        session = workplace_app.SESSIONS[self.sid]
+        self.assertIsNone(session["user_id"])
+        self.assertNotEqual(session["csrf"], "old-token")
+
+    def test_active_user_session_remains_valid(self):
+        handler = workplace_app.WorkplaceHandler.__new__(workplace_app.WorkplaceHandler)
+        handler.sid = self.sid
+        handler.ensure_session = lambda: workplace_app.SESSIONS[self.sid]
+        expected = {"id": 42, "is_active": 1}
+        with patch("app.get_user_by_id", return_value=expected):
+            self.assertEqual(handler.current_user(), expected)
+        self.assertEqual(workplace_app.SESSIONS[self.sid]["user_id"], 42)
 
 
 class BookingRulesTests(unittest.TestCase):

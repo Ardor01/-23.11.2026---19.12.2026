@@ -1,4 +1,4 @@
-"""Workplace — Resource Booking. Educational server-side information system.
+"""Октагон — система бронирования общих ресурсов. Учебная серверная информационная система.
 
 Runtime: Python 3.10+ and SQLite. The core server uses only the standard library.
 Optional export packages are listed in requirements.txt.

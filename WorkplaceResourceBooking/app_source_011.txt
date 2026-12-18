@@ -8,7 +8,7 @@
 def main():
     bootstrap_credentials = init_db()
     print("=" * 66)
-    print("Workplace — Resource Booking запущен")
+    print("Октагон — система бронирования общих ресурсов запущена")
     print(f"Адрес: http://{APP_HOST}:{APP_PORT}")
     if bootstrap_credentials:
         email, temporary_password = bootstrap_credentials

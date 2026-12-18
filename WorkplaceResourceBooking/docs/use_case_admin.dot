@@ -3,19 +3,23 @@ digraph UCAdmin {
  node [fontname="DejaVu Sans", fontsize=10]; edge [fontname="DejaVu Sans", fontsize=9, color="#52627a", penwidth=1.3];
  admin [shape=plaintext, label="  o\n /|\\\n / \\\nАдминистратор", fontsize=11];
  subgraph cluster_system {
-  label="Информационная система «Workplace — Resource Booking»"; color="#2457d6"; penwidth=2; style="rounded"; margin=24; fontsize=13;
+  label="Информационная система «Октагон»"; color="#2457d6"; penwidth=2; style="rounded"; margin=24; fontsize=13;
   node [shape=ellipse, style="filled", fillcolor="#f3f6ff", color="#748de1", penwidth=1.2, margin="0.18,0.10"];
   login [label="Войти в систему"];
-  bookings [label="Просмотреть все\nбронирования"];
-  resources [label="Управлять ресурсами\n(CRUD)"];
-  users [label="Управлять учётными\nзаписями и ролями"];
-  logs [label="Просмотреть журнал\nдействий"];
-  reports [label="Сформировать и\nэкспортировать отчёт"];
-  backup [label="Создать / восстановить\nрезервную копию"];
-  filters [label="Задать период и\nкритерии отбора"];
-  {rank=same; login; bookings; resources; users; logs; reports; backup;}
-  {rank=same; filters;}
+  bookings [label="Просмотреть бронирования"];
+  resources [label="Управлять ресурсами"];
+  users [label="Управлять учётными записями"];
+  roles [label="Назначить роль пользователю"];
+  logs [label="Просмотреть журнал действий"];
+  reports [label="Сформировать отчёт"];
+  filters [label="Задать период и критерии отбора"];
+  export [label="Экспортировать отчёт"];
+  backup [label="Создать резервную копию"];
+  restore [label="Восстановить базу данных"];
+  {rank=same; login; bookings; resources; users; roles; logs; reports; backup; restore;}
+  {rank=same; filters; export;}
  }
- admin -> login [dir=none]; admin -> bookings [dir=none]; admin -> resources [dir=none]; admin -> users [dir=none]; admin -> logs [dir=none]; admin -> reports [dir=none]; admin -> backup [dir=none];
+ admin -> login [dir=none]; admin -> bookings [dir=none]; admin -> resources [dir=none]; admin -> users [dir=none]; admin -> roles [dir=none]; admin -> logs [dir=none]; admin -> reports [dir=none]; admin -> backup [dir=none]; admin -> restore [dir=none];
  reports -> filters [style=dashed, label="«include»", color="#b57920", arrowhead=vee];
+ export -> reports [style=dashed, label="«extend»", color="#3b8b65", arrowhead=vee];
 }

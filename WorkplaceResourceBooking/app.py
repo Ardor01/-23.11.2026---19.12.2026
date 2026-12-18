@@ -1,4 +1,4 @@
-"""Workplace — Resource Booking. Educational server-side information system.
+"""Октагон — бронирование общих ресурсов. Educational server-side information system.
 
 Runtime: Python 3.10+ and SQLite. The core server uses only the standard library.
 Optional export packages are listed in requirements.txt.
@@ -114,7 +114,7 @@ def nav_link(path, label, active, icon="•"):
 
 def page(title, content, user=None, active="/", message="", kind="info"):
     if not user:
-        return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)}</title><style>{CSS}</style></head><body>{content}<div class="footer">Workplace — Resource Booking · Учебная информационная система</div></body></html>'''
+        return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)}</title><style>{CSS}</style></head><body>{content}<div class="footer">Октагон — бронирование общих ресурсов · Учебная информационная система</div></body></html>'''
     unread = query_one("SELECT COUNT(*) c FROM notifications WHERE user_id=? AND is_read=0", (user["id"],))["c"]
     nav = '<div class="navlabel">Рабочее пространство</div>'
     nav += nav_link("/", "Обзор", active, "⌂")
@@ -132,7 +132,7 @@ def page(title, content, user=None, active="/", message="", kind="info"):
         nav += nav_link("/admin/backup", "Резервное копирование", active, "⤓")
     alert = f'<div class="alert {esc(kind)}">{esc(message)}</div>' if message else ""
     role = esc(user["role_name"])
-    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Workplace</title><style>{CSS}</style></head><body><div class="shell"><header class="topbar"><div class="brand">◈ <span>Workplace</span> · Resource Booking</div><div class="topright"><a href="/notifications" class="pill">Уведомления {unread}</a><span class="who">{esc(user['full_name'])} · {role}</span><form class="inlineform" method="post" action="/logout"><input type="hidden" name="csrf" value="{esc(SESSIONS.get(getattr(_request_local, 'sid', ''), {}).get('csrf',''))}"><button class="btn secondary small">Выйти</button></form></div></header><div class="layout"><aside class="sidebar"><nav class="nav">{nav}</nav></aside><main class="content">{alert}{content}<div class="footer">Workplace — Resource Booking · База данных SQLite · Журналирование действий</div></main></div></div></body></html>'''
+    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Октагон</title><style>{CSS}</style></head><body><div class="shell"><header class="topbar"><div class="brand">◈ <span>Октагон</span></div><div class="topright"><a href="/notifications" class="pill">Уведомления {unread}</a><span class="who">{esc(user['full_name'])} · {role}</span><form class="inlineform" method="post" action="/logout"><input type="hidden" name="csrf" value="{esc(SESSIONS.get(getattr(_request_local, 'sid', ''), {}).get('csrf',''))}"><button class="btn secondary small">Выйти</button></form></div></header><div class="layout"><aside class="sidebar"><nav class="nav">{nav}</nav></aside><main class="content">{alert}{content}<div class="footer">Октагон — бронирование общих ресурсов · База данных SQLite · Журналирование действий</div></main></div></div></body></html>'''
 
 
 _request_local = threading.local()
@@ -169,7 +169,16 @@ class WorkplaceHandler(BaseHTTPRequestHandler):
     def current_user(self):
         data = self.ensure_session()
         uid = data.get("user_id")
-        return get_user_by_id(uid) if uid else None
+        if not uid:
+            return None
+        user = get_user_by_id(uid)
+        if not user or not user["is_active"]:
+            # Revoked accounts must not keep using an already-issued session.
+            with SESSION_LOCK:
+                SESSIONS[self.sid]["user_id"] = None
+                SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+            return None
+        return user
 
     def form_data(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -240,13 +249,13 @@ class WorkplaceHandler(BaseHTTPRequestHandler):
                 if user:
                     return self.redirect("/")
                 csrf = SESSIONS[self.sid]["csrf"]
-                body = f'''<div class="auth"><div class="authbox"><div class="brand">◈ <span>Workplace</span></div><h1>Вход в систему</h1><p class="sub">Войдите, чтобы просматривать расписание и бронировать общие ресурсы.</p>{f'<div class="alert err">{esc(msg)}</div>' if msg else ''}<form method="post" action="/login"><input type="hidden" name="csrf" value="{esc(csrf)}"><div class="field"><label>Электронная почта</label><input type="email" name="email" required autocomplete="username" placeholder="name@example.ru"></div><div class="field"><label>Пароль</label><input type="password" name="password" required autocomplete="current-password"></div><button class="btn" style="width:100%">Войти</button></form><p class="smalltext muted">Нет учётной записи? <a href="/register">Зарегистрироваться</a></p></div></div>'''
+                body = f'''<div class="auth"><div class="authbox"><div class="brand">◈ <span>Октагон</span></div><h1>Вход в систему</h1><p class="sub">Войдите, чтобы просматривать расписание и бронировать общие ресурсы.</p>{f'<div class="alert err">{esc(msg)}</div>' if msg else ''}<form method="post" action="/login"><input type="hidden" name="csrf" value="{esc(csrf)}"><div class="field"><label>Электронная почта</label><input type="email" name="email" required autocomplete="username" placeholder="name@example.ru"></div><div class="field"><label>Пароль</label><input type="password" name="password" required autocomplete="current-password"></div><button class="btn" style="width:100%">Войти</button></form><p class="smalltext muted">Нет учётной записи? <a href="/register">Зарегистрироваться</a></p></div></div>'''
                 return self.send_html(page("Вход", body), set_cookie=True)
             if path == "/register":
                 if user:
                     return self.redirect("/")
                 csrf = SESSIONS[self.sid]["csrf"]
-                body = f'''<div class="auth"><div class="authbox"><div class="brand">◈ <span>Workplace</span></div><h1>Регистрация</h1><p class="sub">Новая учётная запись получает роль «Пользователь».</p>{f'<div class="alert err">{esc(msg)}</div>' if msg else ''}<form method="post" action="/register"><input type="hidden" name="csrf" value="{esc(csrf)}"><div class="field"><label>Фамилия и имя</label><input name="full_name" required minlength="2" maxlength="120" autocomplete="name"></div><div class="field"><label>Электронная почта</label><input type="email" name="email" required autocomplete="email"></div><div class="field"><label>Пароль (не менее 10 символов)</label><input type="password" name="password" required minlength="10" autocomplete="new-password"></div><div class="field"><label>Повторите пароль</label><input type="password" name="password2" required minlength="10" autocomplete="new-password"></div><button class="btn" style="width:100%">Создать учётную запись</button></form><p class="smalltext muted">Уже зарегистрированы? <a href="/login">Войти</a></p></div></div>'''
+                body = f'''<div class="auth"><div class="authbox"><div class="brand">◈ <span>Октагон</span></div><h1>Регистрация</h1><p class="sub">Новая учётная запись получает роль «Пользователь».</p>{f'<div class="alert err">{esc(msg)}</div>' if msg else ''}<form method="post" action="/register"><input type="hidden" name="csrf" value="{esc(csrf)}"><div class="field"><label>Фамилия и имя</label><input name="full_name" required minlength="2" maxlength="120" autocomplete="name"></div><div class="field"><label>Электронная почта</label><input type="email" name="email" required autocomplete="email"></div><div class="field"><label>Пароль (не менее 10 символов)</label><input type="password" name="password" required minlength="10" autocomplete="new-password"></div><div class="field"><label>Повторите пароль</label><input type="password" name="password2" required minlength="10" autocomplete="new-password"></div><button class="btn" style="width:100%">Создать учётную запись</button></form><p class="smalltext muted">Уже зарегистрированы? <a href="/login">Войти</a></p></div></div>'''
                 return self.send_html(page("Регистрация", body), set_cookie=True)
             if path == "/export":
                 if not self.require_auth(user): return
@@ -296,9 +305,16 @@ class WorkplaceHandler(BaseHTTPRequestHandler):
                 if not row or not row["is_active"] or not verify_password(password, row["password_hash"]):
                     record_audit(self, row, "Неуспешный вход", "users", row["id"] if row else None, f"email={email}")
                     return self.redirect("/login?" + urlencode({"msg": "Неверная электронная почта или пароль."}))
+                # Rotate the pre-authentication session after a successful login.
                 with SESSION_LOCK:
-                    SESSIONS[self.sid]["user_id"] = row["id"]
-                    SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+                    SESSIONS.pop(self.sid, None)
+                    self.sid = secrets.token_urlsafe(32)
+                    SESSIONS[self.sid] = {
+                        "user_id": row["id"],
+                        "csrf": secrets.token_urlsafe(24),
+                        "created": time.time(),
+                    }
+                    _request_local.sid = self.sid
                 with db() as conn:
                     conn.execute("UPDATE users SET last_login=? WHERE id=?", (now_str(), row["id"]))
                 record_audit(self, row, "Вход в систему", "users", row["id"])
@@ -780,7 +796,7 @@ class WorkplaceHandler(BaseHTTPRequestHandler):
 def main():
     bootstrap_credentials = init_db()
     print("=" * 66)
-    print("Workplace — Resource Booking запущен")
+    print("Октагон — бронирование общих ресурсов запущен")
     print(f"Адрес: http://{APP_HOST}:{APP_PORT}")
     if bootstrap_credentials:
         email, temporary_password = bootstrap_credentials

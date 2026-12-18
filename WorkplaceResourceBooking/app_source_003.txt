@@ -1,6 +1,13 @@
+                # Rotate the pre-authentication session after a successful login.
                 with SESSION_LOCK:
-                    SESSIONS[self.sid]["user_id"] = row["id"]
-                    SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+                    SESSIONS.pop(self.sid, None)
+                    self.sid = secrets.token_urlsafe(32)
+                    SESSIONS[self.sid] = {
+                        "user_id": row["id"],
+                        "csrf": secrets.token_urlsafe(24),
+                        "created": time.time(),
+                    }
+                    _request_local.sid = self.sid
                 with db() as conn:
                     conn.execute("UPDATE users SET last_login=? WHERE id=?", (now_str(), row["id"]))
                 record_audit(self, row, "Вход в систему", "users", row["id"])
