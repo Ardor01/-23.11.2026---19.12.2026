@@ -75,4 +75,5 @@
                 story=[Paragraph(esc(title),title_style),Spacer(1,10),Paragraph("Сформировано: "+datetime.now().strftime("%d.%m.%Y %H:%M"),cell),Spacer(1,10)]
                 grid=[[Paragraph(esc(x),ParagraphStyle("head",parent=cell,fontName="Workplace-Bold",textColor=colors.white)) for x in headers]]
                 grid += [[Paragraph(esc(v),cell) for v in row] for row in data]
-                widths=[(landscape(A4)[0]-48)/len(headers)]*len(headers
+                widths=[(landscape(A4)[0]-48)/len(headers)]*len(headers)
+                table=Table(grid,colWidths=widths,repeatRows=1)
