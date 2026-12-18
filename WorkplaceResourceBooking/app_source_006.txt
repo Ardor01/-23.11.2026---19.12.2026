@@ -1,0 +1,66 @@
+        return self.send_html(page(heading, content, user, "/bookings"))
+
+    def save_booking(self, user, form):
+        raw_id = (form.get("id") or "").strip()
+        resource_id = (form.get("resource_id") or "").strip()
+        if not resource_id.isdigit() or not query_one("SELECT id FROM resources WHERE id=? AND is_active=1", (int(resource_id),)):
+            return self.redirect("/booking/new?msg=" + urlencode({"msg":"Выберите действующий ресурс."})[4:])
+        try:
+            booking_date, start, end, title, participants = validate_booking(
+                form.get("booking_date"), form.get("start_time"), form.get("end_time"), form.get("title"), form.get("participants")
+            )
+        except ValidationError as exc:
+            target = "/booking/edit?id=" + raw_id if raw_id.isdigit() else "/booking/new"
+            return self.redirect(target + "&" + urlencode({"msg": str(exc), "kind":"err"}) if "?" in target else target + "?" + urlencode({"msg": str(exc), "kind":"err"}))
+        if booking_date < date.today().isoformat():
+            return self.redirect("/booking/new?" + urlencode({"msg":"Нельзя создавать бронирование на прошедшую дату.","kind":"err"}))
+        purpose = (form.get("purpose") or "").strip()[:1000]
+        with db() as conn:
+            if raw_id:
+                if not raw_id.isdigit(): return self.redirect("/bookings")
+                existing = conn.execute("SELECT * FROM bookings WHERE id=?", (int(raw_id),)).fetchone()
+                if not existing or (not is_admin(user) and existing["user_id"] != user["id"]): return self.redirect("/bookings")
+                if existing["status"] != "Подтверждено": return self.redirect("/bookings")
+                conn.execute("""UPDATE bookings SET resource_id=?,title=?,purpose=?,booking_date=?,start_time=?,end_time=?,participants=?,updated_at=? WHERE id=?""",
+                    (int(resource_id),title,purpose,booking_date,start,end,participants,now_str(),int(raw_id)))
+                bid = int(raw_id); owner_id = existing["user_id"]; action = "Изменение бронирования"
+            else:
+                cur = conn.execute("""INSERT INTO bookings(resource_id,user_id,title,purpose,booking_date,start_time,end_time,participants)
+                    VALUES(?,?,?,?,?,?,?,?)""", (int(resource_id),user["id"],title,purpose,booking_date,start,end,participants))
+                bid = cur.lastrowid; owner_id = user["id"]; action = "Создание бронирования"
+        record_audit(self, user, action, "bookings", bid, f"{title}; {booking_date} {start}-{end}")
+        add_notification(owner_id, "Бронирование сохранено", f"{title}: {booking_date}, {start}–{end}. Запись успешно сохранена.")
+        return self.redirect("/bookings?" + urlencode({"msg":"Бронирование сохранено.","kind":"ok"}))
+
+    def cancel_booking(self, user, form):
+        bid = form.get("id", "")
+        if not bid.isdigit(): return self.redirect("/bookings")
+        row = query_one("SELECT * FROM bookings WHERE id=?", (int(bid),))
+        if not row or (not is_admin(user) and row["user_id"] != user["id"]): return self.redirect("/bookings")
+        with db() as conn:
+            conn.execute("UPDATE bookings SET status='Отменено',updated_at=? WHERE id=?", (now_str(),int(bid)))
+        record_audit(self, user, "Отмена бронирования", "bookings", int(bid), row["title"])
+        add_notification(row["user_id"], "Бронирование отменено", f"Запись «{row['title']}» на {row['booking_date']} отменена.")
+        return self.redirect("/bookings?" + urlencode({"msg":"Бронирование отменено.","kind":"ok"}))
+
+    def resources_page(self, user, q, msg="", kind="info"):
+        search = (q.get("q", [""])[0] or "").strip()
+        type_filter = (q.get("type", [""])[0] or "").strip()
+        where = ["is_active=1"]
+        args = []
+        if search:
+            where.append("(name LIKE ? OR location LIKE ? OR description LIKE ?)"); args.extend([f"%{search}%"]*3)
+        if type_filter: where.append("resource_type=?"); args.append(type_filter)
+        rows = query_all("SELECT * FROM resources WHERE " + " AND ".join(where) + " ORDER BY name", tuple(args))
+        types = query_all("SELECT DISTINCT resource_type FROM resources ORDER BY resource_type")
+        type_opts = '<option value="">Все типы</option>' + ''.join(f'<option {"selected" if type_filter==r["resource_type"] else ""}>{esc(r["resource_type"])}</option>' for r in types)
+        admin_form = ""
+        if is_admin(user):
+            edit_id = q.get("edit", [""])[0]
+            edit = query_one("SELECT * FROM resources WHERE id=?", (int(edit_id),)) if edit_id.isdigit() else None
+            field = lambda k, d="": esc(edit[k] if edit else d)
+            admin_form = f'''<section class="card"><h2 style="font-size:18px;margin:0 0 14px">{'Изменить ресурс' if edit else 'Добавить ресурс'}</h2><form method="post" action="/resources/save"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]['csrf'])}"><input type="hidden" name="id" value="{field('id')}"><div class="formgrid"><div class="field"><label>Название *</label><input name="name" required maxlength="120" value="{field('name')}" placeholder="Переговорная № 3"></div><div class="field"><label>Тип *</label><input name="resource_type" required maxlength="60" value="{field('resource_type','Переговорная')}" placeholder="Переговорная / Оборудование"></div><div class="field"><label>Расположение</label><input name="location" maxlength="120" value="{field('location')}"></div><div class="field"><label>Вместимость</label><input type="number" name="capacity" min="1" max="1000" value="{field('capacity','1')}"></div><div class="field full"><label>Описание</label><textarea name="description" maxlength="500">{field('description')}</textarea></div></div><div class="btnrow"><button class="btn">Сохранить ресурс</button>{'<a class="btn secondary" href="/resources">Отмена</a>' if edit else ''}</div></form></section>'''
+        body_rows = ""
+        for r in rows:
+            actions = f'<a class="btn secondary small" href="/resources?edit={r["id"]}">Изменить</a><form class="inlineform" method="post" action="/resources/delete"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]["csrf"])}"><input type="hidden" name="id" value="{r["id"]}"><button class="btn danger small" onclick="return confirm(\'Скрыть ресурс?\')">Удалить</button></form>' if is_admin(user) else '<span class="muted smalltext">Просмотр</span>'
+            body_rows += f'<tr><td><b>{esc(r["name"])}</b><br><span class="muted smalltext">{esc(r["description"])}</span></td><td>{esc(r["resource_type"])}</td><td>{esc(r["location"]) or "—"}</td><td>{r["capacity"]}</td><td><div class="actions">{actions}</div></td></tr>'
