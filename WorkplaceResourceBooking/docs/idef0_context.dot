@@ -1,0 +1,11 @@
+digraph IDEF0 {
+ graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.5", ranksep="0.6", fontname="DejaVu Sans", labelloc="t", label="IDEF0. Контекстная диаграмма A-0", fontsize=18];
+ node [fontname="DejaVu Sans", fontsize=11]; edge [fontname="DejaVu Sans", fontsize=9, color="#53657c", penwidth=1.4];
+ input [shape=box, style="rounded,filled", fillcolor="#f4f7fb", label="ВХОД\nЗаявка пользователя\nСведения о ресурсах"];
+ control [shape=box, style="rounded,filled", fillcolor="#fff3db", label="УПРАВЛЕНИЕ\nПравила доступа\nРабочее время 09:00–18:00\nПравило отсутствия пересечений"];
+ mechanism [shape=box, style="rounded,filled", fillcolor="#eaf6ef", label="МЕХАНИЗМ\nПользователь и администратор\nPython, SQLite, браузер\nЛокальная инфраструктура запуска"];
+ A0 [shape=box, style="rounded,filled", fillcolor="#eaf0ff", color="#2457d6", penwidth=2, width=4.2, height=1.2, label="A0\nОрганизовать и контролировать\nбронирование общих ресурсов"];
+ output [shape=box, style="rounded,filled", fillcolor="#f4f7fb", label="ВЫХОД\nЗапись в расписании\nСтатус и уведомление\nОтчёт / журнал действий"];
+ {rank=same; input; A0; output;}
+ control -> A0 [label="управление", arrowhead=normal]; mechanism -> A0 [label="механизм", arrowhead=normal]; input -> A0 [label="вход", arrowhead=normal]; A0 -> output [label="выход", arrowhead=normal];
+}
