@@ -1,0 +1,57 @@
+            return self.redirect("/admin/users?"+urlencode({"msg":"Проверьте Ф.И.О., email и роль пользователя.","kind":"err"}))
+        if int(uid)==user["id"] and int(role)!=user["role_id"]:
+            return self.redirect("/admin/users?"+urlencode({"msg":"Нельзя изменить собственную роль администратора.","kind":"err"}))
+        with db() as conn:
+            if not conn.execute("SELECT id FROM roles WHERE id=?",(int(role),)).fetchone():
+                return self.redirect("/admin/users")
+            conn.execute("UPDATE users SET full_name=?,email=?,role_id=? WHERE id=?",(full_name,email,int(role),int(uid)))
+        record_audit(self,user,"Изменение учётной записи","users",int(uid),f"{full_name}; {email}")
+        return self.redirect("/admin/users?"+urlencode({"msg":"Учётная запись обновлена.","kind":"ok"}))
+
+    def change_user_role(self,user,form):
+        uid=form.get("id",""); role=form.get("role_id","")
+        if not uid.isdigit() or not role.isdigit() or int(uid)==user["id"]: return self.redirect("/admin/users")
+        with db() as conn:
+            role_row=conn.execute("SELECT name FROM roles WHERE id=?",(int(role),)).fetchone()
+            if not role_row: return self.redirect("/admin/users")
+            conn.execute("UPDATE users SET role_id=? WHERE id=?",(int(role),int(uid)))
+        record_audit(self,user,"Изменение роли пользователя","users",int(uid),role_row["name"])
+        add_notification(int(uid),"Изменение роли","Администратор изменил роль вашей учётной записи.")
+        return self.redirect("/admin/users?"+urlencode({"msg":"Роль пользователя обновлена.","kind":"ok"}))
+
+    def toggle_user(self,user,form):
+        uid=form.get("id","")
+        if not uid.isdigit() or int(uid)==user["id"]: return self.redirect("/admin/users")
+        with db() as conn:
+            row=conn.execute("SELECT is_active FROM users WHERE id=?",(int(uid),)).fetchone()
+            if not row: return self.redirect("/admin/users")
+            new=0 if row["is_active"] else 1
+            conn.execute("UPDATE users SET is_active=? WHERE id=?",(new,int(uid)))
+        record_audit(self,user,"Изменение доступа пользователя","users",int(uid),"Активен" if new else "Заблокирован")
+        return self.redirect("/admin/users?"+urlencode({"msg":"Состояние учётной записи обновлено.","kind":"ok"}))
+
+    def logs_page(self,user,q,msg="",kind="info"):
+        rows=query_all("""SELECT a.*,u.full_name FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 250""")
+        body="".join(f'<tr><td>{esc(r["created_at"])}</td><td>{esc(r["full_name"] or "Система")}</td><td>{esc(r["action"])}</td><td>{esc(r["entity"])} {esc(r["entity_id"] or "")}</td><td>{esc(r["details"])}</td><td>{esc(r["ip_address"])}</td></tr>' for r in rows)
+        content=f'''<div class="pagehead"><div><h1>Журнал действий</h1><div class="sub">Последние 250 событий: входы, изменения записей и операции администратора.</div></div><a class="btn secondary" href="/export?entity=logs&format=csv">Экспорт CSV</a></div><section class="card"><div class="tablewrap"><table><thead><tr><th>Дата</th><th>Пользователь</th><th>Действие</th><th>Объект</th><th>Детали</th><th>IP</th></tr></thead><tbody>{body or '<tr><td colspan="6"><div class="empty">Событий пока нет.</div></td></tr>'}</tbody></table></div></section>'''
+        return self.send_html(page("Журнал действий",content,user,"/admin/logs",msg,kind))
+
+    def notifications_page(self,user,msg="",kind="info"):
+        rows=query_all("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100",(user["id"],))
+        items="".join(f'<div class="listitem"><div><strong>{esc(r["title"])}</strong><div>{esc(r["message"])}</div><span class="muted smalltext">{esc(r["created_at"])}</span></div><span class="badge {"green" if r["is_read"] else "amber"}">{"Прочитано" if r["is_read"] else "Новое"}</span></div>' for r in rows)
+        content=f'''<div class="pagehead"><div><h1>Уведомления</h1><div class="sub">Внутренние сообщения о создании, изменении и отмене бронирований.</div></div><form method="post" action="/notifications/read"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]['csrf'])}"><button class="btn secondary">Отметить все прочитанными</button></form></div><section class="card"><div class="list">{items or '<div class="empty">Уведомлений пока нет.</div>'}</div></section>'''
+        return self.send_html(page("Уведомления",content,user,"/notifications",msg,kind))
+
+    def mark_notifications_read(self,user,form):
+        with db() as conn: conn.execute("UPDATE notifications SET is_read=1 WHERE user_id=?",(user["id"],))
+        record_audit(self,user,"Отметка уведомлений как прочитанных","notifications")
+        return self.redirect("/notifications?"+urlencode({"msg":"Уведомления отмечены как прочитанные.","kind":"ok"}))
+
+    def profile_page(self,user,msg="",kind="info"):
+        content=f'''<div class="pagehead"><div><h1>Мой профиль</h1><div class="sub">Сведения об учётной записи и изменение пароля.</div></div></div><section class="card"><div class="list"><div class="listitem"><span>Ф.И.О.</span><b>{esc(user['full_name'])}</b></div><div class="listitem"><span>Электронная почта</span><b>{esc(user['email'])}</b></div><div class="listitem"><span>Роль</span><b>{esc(user['role_name'])}</b></div><div class="listitem"><span>Дата регистрации</span><b>{esc(user['created_at'])}</b></div></div></section><section class="card" style="max-width:620px"><h2 style="font-size:18px;margin:0 0 14px">Изменить пароль</h2><form method="post" action="/profile/password"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]['csrf'])}"><div class="field"><label>Текущий пароль</label><input type="password" name="old_password" required></div><div class="field"><label>Новый пароль (минимум 10 символов)</label><input type="password" name="new_password" minlength="10" required></div><div class="field"><label>Повторите новый пароль</label><input type="password" name="new_password2" minlength="10" required></div><button class="btn">Обновить пароль</button></form></section>'''
+        return self.send_html(page("Мой профиль",content,user,"/profile",msg,kind))
+
+    def change_password(self,user,form):
+        full=query_one("SELECT password_hash FROM users WHERE id=?",(user["id"],))
+        old=form.get("old_password",""); new=form.get("new_password",""); new2=form.get("new_password2","")
+        if not verify_password(old,full["password_hash"]): return self.redirect("/profile?"+urlencode({"msg":"Текущий пароль указан неверно.","kind":"err"}))
