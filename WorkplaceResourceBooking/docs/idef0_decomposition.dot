@@ -1,0 +1,15 @@
+digraph IDEF0D {
+ graph [rankdir=LR, bgcolor="white", pad="0.3", nodesep="0.35", ranksep="0.4", fontname="DejaVu Sans", labelloc="t", label="IDEF0. Декомпозиция функции A0", fontsize=18];
+ node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=10, color="#6e83d6", fillcolor="#f2f5ff", penwidth=1.5, width=2.2, height=1.0];
+ edge [fontname="DejaVu Sans", fontsize=9, color="#53657c", penwidth=1.3];
+ A1 [label="A1\nПринять и проверить\nзаявку"];
+ A2 [label="A2\nПроверить доступность\nресурса"];
+ A3 [label="A3\nСохранить\nбронирование"];
+ A4 [label="A4\nОбновить расписание\nи уведомить пользователя"];
+ A1 -> A2 -> A3 -> A4;
+ controls [shape=box, style="rounded,filled", color="#c9953e", fillcolor="#fff5e3", label="ОБЩЕЕ УПРАВЛЕНИЕ\nПрава доступа; обязательные поля;\nрабочие часы; запрет пересечений", width=12, height=.65];
+ mech [shape=box, style="rounded,filled", color="#64a58b", fillcolor="#ebf7f1", label="ОБЩИЙ МЕХАНИЗМ\nПользователь, администратор, Python, SQLite, браузер", width=12, height=.65];
+ {rank=same; controls; A1; A2; A3; A4; mech;}
+ controls -> A1 [arrowhead=normal]; controls -> A2 [arrowhead=normal]; controls -> A3 [arrowhead=normal]; controls -> A4 [arrowhead=normal];
+ A1 -> mech [style=dashed, arrowhead=normal]; A2 -> mech [style=dashed, arrowhead=normal]; A3 -> mech [style=dashed, arrowhead=normal]; A4 -> mech [style=dashed, arrowhead=normal];
+}
