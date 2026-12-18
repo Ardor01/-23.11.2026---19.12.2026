@@ -169,7 +169,16 @@ class WorkplaceHandler(BaseHTTPRequestHandler):
     def current_user(self):
         data = self.ensure_session()
         uid = data.get("user_id")
-        return get_user_by_id(uid) if uid else None
+        if not uid:
+            return None
+        user = get_user_by_id(uid)
+        if not user or not user["is_active"]:
+            # Revoked accounts must not keep using an already-issued session.
+            with SESSION_LOCK:
+                SESSIONS[self.sid]["user_id"] = None
+                SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+            return None
+        return user
 
     def form_data(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -296,9 +305,16 @@ class WorkplaceHandler(BaseHTTPRequestHandler):
                 if not row or not row["is_active"] or not verify_password(password, row["password_hash"]):
                     record_audit(self, row, "Неуспешный вход", "users", row["id"] if row else None, f"email={email}")
                     return self.redirect("/login?" + urlencode({"msg": "Неверная электронная почта или пароль."}))
+                # Rotate the pre-authentication session after a successful login.
                 with SESSION_LOCK:
-                    SESSIONS[self.sid]["user_id"] = row["id"]
-                    SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+                    SESSIONS.pop(self.sid, None)
+                    self.sid = secrets.token_urlsafe(32)
+                    SESSIONS[self.sid] = {
+                        "user_id": row["id"],
+                        "csrf": secrets.token_urlsafe(24),
+                        "created": time.time(),
+                    }
+                    _request_local.sid = self.sid
                 with db() as conn:
                     conn.execute("UPDATE users SET last_login=? WHERE id=?", (now_str(), row["id"]))
                 record_audit(self, row, "Вход в систему", "users", row["id"])
