@@ -1,0 +1,49 @@
+        if new!=new2: return self.redirect("/profile?"+urlencode({"msg":"Новые пароли не совпадают.","kind":"err"}))
+        try: encoded=hash_password(new)
+        except ValueError as exc: return self.redirect("/profile?"+urlencode({"msg":str(exc),"kind":"err"}))
+        with db() as conn: conn.execute("UPDATE users SET password_hash=? WHERE id=?",(encoded,user["id"]))
+        record_audit(self,user,"Изменение пароля","users",user["id"])
+        return self.redirect("/profile?"+urlencode({"msg":"Пароль успешно изменён.","kind":"ok"}))
+
+    def reports_page(self,user,msg="",kind="info"):
+        counts=query_one("SELECT (SELECT COUNT(*) FROM users) u,(SELECT COUNT(*) FROM resources) r,(SELECT COUNT(*) FROM bookings) b,(SELECT COUNT(*) FROM audit_logs) a")
+        content=f'''<div class="pagehead"><div><h1>Отчёты и экспорт</h1><div class="sub">Выгрузка списков в распространённые форматы.</div></div></div><div class="cards"><div class="stat"><div class="n">{counts['u']}</div><div class="k">Учётные записи</div></div><div class="stat"><div class="n">{counts['r']}</div><div class="k">Ресурсы</div></div><div class="stat"><div class="n">{counts['b']}</div><div class="k">Бронирования</div></div><div class="stat"><div class="n">{counts['a']}</div><div class="k">События журнала</div></div></div><section class="card"><h2 style="font-size:18px;margin-top:0">Экспорт бронирований</h2><p class="sub">Доступны CSV, Excel (XLSX), PDF и Word (DOCX).</p><div class="btnrow">{''.join(f'<a class="btn {"secondary" if fmt!="xlsx" else ""}" href="/export?entity=bookings&format={fmt}">{label}</a>' for fmt,label in [('csv','CSV'),('xlsx','Excel XLSX'),('pdf','PDF'),('docx','Word DOCX')])}</div></section><section class="card"><h2 style="font-size:18px;margin-top:0">Экспорт ресурсов</h2><div class="btnrow">{''.join(f'<a class="btn secondary" href="/export?entity=resources&format={fmt}">{label}</a>' for fmt,label in [('csv','CSV'),('xlsx','Excel XLSX'),('pdf','PDF'),('docx','Word DOCX')])}</div></section><section class="card"><h2 style="font-size:18px;margin-top:0">Экспорт пользователей и журнала</h2><div class="btnrow"><a class="btn secondary" href="/export?entity=users&format=csv">Пользователи CSV</a><a class="btn secondary" href="/export?entity=logs&format=csv">Журнал CSV</a></div><div class="notice smalltext">Выгрузки предназначены для учебного демонстрационного набора. Перед передачей реальных файлов следует исключить персональные данные, не относящиеся к задаче.</div></section>'''
+        return self.send_html(page("Отчёты",content,user,"/reports",msg,kind))
+
+    def backup_page(self,user,msg="",kind="info"):
+        BACKUP_DIR.mkdir(exist_ok=True)
+        files=sorted(BACKUP_DIR.glob("*.sqlite3"),key=lambda p:p.stat().st_mtime,reverse=True)
+        options=''.join(f'<option value="{esc(p.name)}">{esc(p.name)} · {p.stat().st_size//1024} КБ</option>' for p in files)
+        items=''.join(f'<div class="listitem"><span><b>{esc(p.name)}</b><br><span class="muted smalltext">{datetime.fromtimestamp(p.stat().st_mtime).strftime("%d.%m.%Y %H:%M:%S")} · {p.stat().st_size//1024} КБ</span></span><span class="badge green">Копия</span></div>' for p in files)
+        content=f'''<div class="pagehead"><div><h1>Резервное копирование</h1><div class="sub">Создание копии SQLite и восстановление из выбранного файла.</div></div></div><div class="twocol"><section class="card"><h2 style="font-size:18px;margin-top:0">Создать резервную копию</h2><p class="sub">Копия формируется средствами SQLite backup API в папке backups.</p><form method="post" action="/admin/backup/create"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]['csrf'])}"><button class="btn">Создать копию сейчас</button></form></section><section class="card"><h2 style="font-size:18px;margin-top:0">Восстановить данные</h2><p class="sub">Перед восстановлением автоматически создаётся резервная копия текущей БД.</p><form method="post" action="/admin/backup/restore" onsubmit="return confirm('Заменить текущую базу выбранной резервной копией?')"><input type="hidden" name="csrf" value="{esc(SESSIONS[self.sid]['csrf'])}"><div class="field"><label>Файл резервной копии</label><select name="filename" required>{options}</select></div><button class="btn danger" {"disabled" if not files else ""}>Восстановить</button></form></section></div><section class="card"><h2 style="font-size:18px;margin-top:0">Доступные копии</h2><div class="list">{items or '<div class="empty">Резервных копий пока нет.</div>'}</div></section>'''
+        return self.send_html(page("Резервное копирование",content,user,"/admin/backup",msg,kind))
+
+    def restore_backup(self,user,form):
+        filename=form.get("filename","")
+        if not re.fullmatch(r"workplace_backup_[0-9_]+\.sqlite3",filename): return self.redirect("/admin/backup")
+        path=(BACKUP_DIR/filename).resolve()
+        if path.parent!=BACKUP_DIR.resolve() or not path.is_file(): return self.redirect("/admin/backup")
+        # Validate backup integrity before touching current database.
+        test=sqlite3.connect(path)
+        try:
+            check=test.execute("PRAGMA integrity_check").fetchone()[0]
+            if check!="ok": return self.redirect("/admin/backup?"+urlencode({"msg":"Резервная копия повреждена.","kind":"err"}))
+        finally: test.close()
+        create_backup()
+        temp=DB_PATH.with_suffix(".restore.tmp")
+        shutil.copy2(path,temp)
+        os.replace(temp,DB_PATH)
+        record_audit(self,user,"Восстановление базы данных","database",None,filename)
+        # force login again, avoiding stale user context after restoring
+        with SESSION_LOCK:
+            SESSIONS[self.sid]["user_id"]=None
+        return self.redirect("/login?"+urlencode({"msg":"База восстановлена. Войдите повторно."}))
+
+    def export_data(self,user,q):
+        entity=q.get("entity",["bookings"])[0]
+        fmt=q.get("format",["csv"])[0]
+        allowed={"bookings","resources","users","logs"}
+        if entity not in allowed or fmt not in {"csv","xlsx","pdf","docx"}:
+            return self.send_html(page("Ошибка экспорта",'<div class="auth"><div class="authbox"><h1>Неверный формат экспорта</h1><a class="btn" href="/">На главную</a></div></div>',user),400)
+        if entity in {"users","logs"} and not is_admin(user): return self.send_html(page("Доступ запрещён",'<div class="auth"><div class="authbox"><h1>Доступ запрещён</h1></div></div>',user),403)
+        if entity=="bookings":
