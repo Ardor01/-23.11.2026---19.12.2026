@@ -1,0 +1,89 @@
+                with SESSION_LOCK:
+                    SESSIONS[self.sid]["user_id"] = row["id"]
+                    SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+                with db() as conn:
+                    conn.execute("UPDATE users SET last_login=? WHERE id=?", (now_str(), row["id"]))
+                record_audit(self, row, "Вход в систему", "users", row["id"])
+                return self.redirect("/")
+            if path == "/register":
+                if user: return self.redirect("/")
+                full_name = (form.get("full_name") or "").strip()
+                email = (form.get("email") or "").strip().lower()
+                password = form.get("password") or ""
+                password2 = form.get("password2") or ""
+                if len(full_name) < 2 or len(full_name) > 120 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                    return self.redirect("/register?" + urlencode({"msg": "Проверьте Ф.И.О. и адрес электронной почты."}))
+                if password != password2:
+                    return self.redirect("/register?" + urlencode({"msg": "Пароли не совпадают."}))
+                try:
+                    pwd_hash = hash_password(password)
+                except ValueError as exc:
+                    return self.redirect("/register?" + urlencode({"msg": str(exc)}))
+                with db() as conn:
+                    role_id = conn.execute("SELECT id FROM roles WHERE name='Пользователь'").fetchone()[0]
+                    cur = conn.execute("INSERT INTO users(full_name,email,password_hash,role_id) VALUES(?,?,?,?)", (full_name,email,pwd_hash,role_id))
+                    uid = cur.lastrowid
+                row = get_user_by_id(uid)
+                with SESSION_LOCK:
+                    SESSIONS[self.sid]["user_id"] = uid
+                    SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+                record_audit(self, row, "Регистрация", "users", uid)
+                add_notification(uid, "Добро пожаловать", "Учётная запись создана. Теперь можно просматривать расписание и создавать бронирования.")
+                return self.redirect("/?msg=" + urlencode({"msg": "Регистрация завершена."})[4:])
+            if path == "/logout":
+                record_audit(self, user, "Выход из системы", "users", user["id"] if user else None)
+                with SESSION_LOCK:
+                    SESSIONS[self.sid]["user_id"] = None
+                    SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+                return self.redirect("/login")
+            if not user:
+                return self.redirect("/login")
+            if path == "/booking/save": return self.save_booking(user, form)
+            if path == "/booking/cancel": return self.cancel_booking(user, form)
+            if path == "/resources/save": return self.save_resource(user, form)
+            if path == "/resources/delete": return self.delete_resource(user, form)
+            if path == "/admin/users/role":
+                if not self.require_admin(user): return
+                return self.change_user_role(user, form)
+            if path == "/admin/users/save":
+                if not self.require_admin(user): return
+                return self.save_user(user, form)
+            if path == "/admin/users/active":
+                if not self.require_admin(user): return
+                return self.toggle_user(user, form)
+            if path == "/notifications/read": return self.mark_notifications_read(user, form)
+            if path == "/profile/password": return self.change_password(user, form)
+            if path == "/admin/backup/create":
+                if not self.require_admin(user): return
+                backup = create_backup()
+                record_audit(self, user, "Создание резервной копии", "database", None, backup.name)
+                return self.redirect("/admin/backup?" + urlencode({"msg": f"Создана копия {backup.name}", "kind": "ok"}))
+            if path == "/admin/backup/restore":
+                if not self.require_admin(user): return
+                return self.restore_backup(user, form)
+            return self.redirect("/")
+        except sqlite3.IntegrityError as exc:
+            LOGGER.warning("Integrity error on %s: %s", self.path, exc)
+            message = "Такая запись уже существует или данные нарушают ограничения базы данных."
+            if "booking_conflict" in str(exc): message = "Ресурс уже забронирован на выбранный интервал. Выберите другое время."
+            target = "/booking/new" if "/booking/" in self.path else "/"
+            return self.redirect(target + "?" + urlencode({"msg": message, "kind": "err"}))
+        except Exception as exc:
+            LOGGER.exception("POST %s failed", self.path)
+            self.send_html(page("Ошибка", '<div class="auth"><div class="authbox"><h1>Не удалось сохранить данные</h1><p>Ошибка записана в журнал системы. Проверьте поля и повторите попытку.</p><a class="btn" href="/">На главную</a></div></div>'), 500)
+
+    def dashboard(self, user, msg="", kind="info"):
+        uid = user["id"]
+        admin = is_admin(user)
+        where = "" if admin else "WHERE b.user_id=?"
+        args = () if admin else (uid,)
+        stats = query_one(f"""SELECT COUNT(*) total,
+            SUM(CASE WHEN booking_date=date('now','localtime') AND status='Подтверждено' THEN 1 ELSE 0 END) today,
+            SUM(CASE WHEN booking_date>=date('now','localtime') AND status='Подтверждено' THEN 1 ELSE 0 END) upcoming
+            FROM bookings b {where}""", args)
+        active_resources = query_one("SELECT COUNT(*) c FROM resources WHERE is_active=1")["c"]
+        active_users = query_one("SELECT COUNT(*) c FROM users WHERE is_active=1")["c"] if admin else None
+        upcoming = query_all(f"""SELECT b.*,r.name resource_name,u.full_name FROM bookings b
+            JOIN resources r ON r.id=b.resource_id JOIN users u ON u.id=b.user_id
+            WHERE b.booking_date>=date('now','localtime') AND b.status='Подтверждено' {'' if admin else 'AND b.user_id=?'}
+            ORDER BY b.booking_date,b.start_time LIMIT 6""", args)
