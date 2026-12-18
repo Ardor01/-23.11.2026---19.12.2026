@@ -127,7 +127,16 @@ class WorkplaceHandler(BaseHTTPRequestHandler):
     def current_user(self):
         data = self.ensure_session()
         uid = data.get("user_id")
-        return get_user_by_id(uid) if uid else None
+        if not uid:
+            return None
+        user = get_user_by_id(uid)
+        if not user or not user["is_active"]:
+            # Revoked accounts must not keep using an already-issued session.
+            with SESSION_LOCK:
+                SESSIONS[self.sid]["user_id"] = None
+                SESSIONS[self.sid]["csrf"] = secrets.token_urlsafe(24)
+            return None
+        return user
 
     def form_data(self):
         length = int(self.headers.get("Content-Length", "0"))
