@@ -1,0 +1,18 @@
+digraph DFD {
+ graph [rankdir=LR, bgcolor="white", pad="0.3", nodesep="0.5", ranksep="0.75", fontname="DejaVu Sans", labelloc="t", label="DFD уровня 0 — информационные потоки системы", fontsize=18];
+ node [fontname="DejaVu Sans", fontsize=10]; edge [fontname="DejaVu Sans", fontsize=9, color="#53657c", penwidth=1.3];
+ employee [shape=box, style="rounded,filled", fillcolor="#f2f5ff", label="Сотрудник"];
+ admin [shape=box, style="rounded,filled", fillcolor="#f2f5ff", label="Администратор"];
+ app [shape=ellipse, style="filled", fillcolor="#eaf0ff", color="#2457d6", penwidth=2, label="1.0\nУправлять\nбронированием"];
+ db [shape=cylinder, style="filled", fillcolor="#eaf6ef", label="D1\nРеляционная БД\nSQLite"];
+ report [shape=ellipse, style="filled", fillcolor="#fff3db", label="2.0\nФормировать\nотчёты и резервные копии"];
+ employee -> app [label="Заявка, выбор ресурса,\nпараметры времени"];
+ app -> employee [label="Результат, календарь,\nуведомление"];
+ admin -> app [label="Настройки, команды\nадминистрирования"];
+ app -> admin [label="Состояние системы,\nжурнал действий"];
+ app -> db [label="Записи CRUD,\nпользователи, логи"];
+ db -> app [label="Данные ресурсов,\nброней и ролей"];
+ admin -> report [label="Параметры отчёта,\nкоманда резервирования"];
+ db -> report [label="Выборки данных"];
+ report -> admin [label="CSV, XLSX, PDF, DOCX,\nфайл резервной копии"];
+}
