@@ -1,0 +1,159 @@
+@media(max-width:560px){.topbar{padding:0 14px}.topright .who{display:none}.layout{padding:0 12px;margin:16px auto}.cards{grid-template-columns:1fr 1fr}.formgrid{grid-template-columns:1fr}.field.full{grid-column:auto}.pagehead{flex-direction:column}.pagehead h1{font-size:23px}.card{padding:14px}.stat{padding:14px}.stat .n{font-size:23px}}
+"""
+
+
+def esc(value) -> str:
+    return escape("" if value is None else str(value), quote=True)
+
+
+def now_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def get_role(user) -> str:
+    return user["role_name"] if user else ""
+
+
+def is_admin(user) -> bool:
+    return bool(user and get_role(user) == "Администратор")
+
+
+@contextmanager
+def db():
+    conn = connect()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def query_one(sql, args=()):
+    with db() as conn:
+        return conn.execute(sql, args).fetchone()
+
+
+def query_all(sql, args=()):
+    with db() as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def record_audit(handler, user, action, entity, entity_id=None, details=""):
+    try:
+        audit(user["id"] if user else None, action, entity, entity_id, details, handler.client_ip())
+    except Exception:
+        LOGGER.exception("Failed to write audit log")
+
+
+def add_notification(user_id, title, message):
+    notify(int(user_id), title, message)
+
+
+def get_user_by_id(user_id):
+    return query_one("""SELECT u.*, r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?""", (user_id,))
+
+
+def get_active_resources():
+    return query_all("SELECT * FROM resources WHERE is_active=1 ORDER BY name")
+
+
+def make_url(path, **params):
+    filtered = {k: v for k, v in params.items() if v not in (None, "")}
+    return path + ("?" + urlencode(filtered) if filtered else "")
+
+
+def nav_link(path, label, active, icon="•"):
+    cls = "active" if active == path else ""
+    return f'<a class="{cls}" href="{path}"><span>{icon}</span>{label}</a>'
+
+
+def page(title, content, user=None, active="/", message="", kind="info"):
+    if not user:
+        return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)}</title><style>{CSS}</style></head><body>{content}<div class="footer">Workplace — Resource Booking · Учебная информационная система</div></body></html>'''
+    unread = query_one("SELECT COUNT(*) c FROM notifications WHERE user_id=? AND is_read=0", (user["id"],))["c"]
+    nav = '<div class="navlabel">Рабочее пространство</div>'
+    nav += nav_link("/", "Обзор", active, "⌂")
+    nav += nav_link("/calendar", "Календарь", active, "▦")
+    nav += nav_link("/bookings", "Бронирования", active, "◷")
+    nav += nav_link("/resources", "Ресурсы", active, "▤")
+    nav += '<div class="navlabel">Личный раздел</div>'
+    nav += nav_link("/notifications", f"Уведомления <span class='badge'>{unread}</span>", active, "♧")
+    nav += nav_link("/profile", "Мой профиль", active, "◉")
+    if is_admin(user):
+        nav += '<div class="navlabel">Администрирование</div>'
+        nav += nav_link("/admin/users", "Пользователи", active, "♙")
+        nav += nav_link("/admin/logs", "Журнал действий", active, "≡")
+        nav += nav_link("/reports", "Отчёты и экспорт", active, "▧")
+        nav += nav_link("/admin/backup", "Резервное копирование", active, "⤓")
+    alert = f'<div class="alert {esc(kind)}">{esc(message)}</div>' if message else ""
+    role = esc(user["role_name"])
+    return f'''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Workplace</title><style>{CSS}</style></head><body><div class="shell"><header class="topbar"><div class="brand">◈ <span>Workplace</span> · Resource Booking</div><div class="topright"><a href="/notifications" class="pill">Уведомления {unread}</a><span class="who">{esc(user['full_name'])} · {role}</span><form class="inlineform" method="post" action="/logout"><input type="hidden" name="csrf" value="{esc(SESSIONS.get(getattr(_request_local, 'sid', ''), {}).get('csrf',''))}"><button class="btn secondary small">Выйти</button></form></div></header><div class="layout"><aside class="sidebar"><nav class="nav">{nav}</nav></aside><main class="content">{alert}{content}<div class="footer">Workplace — Resource Booking · База данных SQLite · Журналирование действий</div></main></div></div></body></html>'''
+
+
+_request_local = threading.local()
+
+
+class WorkplaceHandler(BaseHTTPRequestHandler):
+    server_version = "WorkplaceHTTP/1.0"
+
+    def log_message(self, fmt, *args):
+        LOGGER.info("%s - %s", self.client_address[0], fmt % args)
+
+    def client_ip(self):
+        return self.client_address[0] if self.client_address else ""
+
+    def ensure_session(self):
+        raw_cookie = self.headers.get("Cookie", "")
+        sid = None
+        try:
+            jar = cookies.SimpleCookie()
+            jar.load(raw_cookie)
+            if "workplace_session" in jar:
+                sid = jar["workplace_session"].value
+        except Exception:
+            sid = None
+        with SESSION_LOCK:
+            if not sid or sid not in SESSIONS:
+                sid = secrets.token_urlsafe(32)
+                SESSIONS[sid] = {"user_id": None, "csrf": secrets.token_urlsafe(24), "created": time.time()}
+            data = SESSIONS[sid]
+        self.sid = sid
+        _request_local.sid = sid
+        return data
+
+    def current_user(self):
+        data = self.ensure_session()
+        uid = data.get("user_id")
+        return get_user_by_id(uid) if uid else None
+
+    def form_data(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 1_000_000:
+            raise ValueError("Слишком большой запрос.")
+        raw = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        parsed = parse_qs(raw, keep_blank_values=True)
+        return {k: v[-1] for k, v in parsed.items()}
+
+    def send_html(self, body, status=200, set_cookie=True):
+        payload = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if set_cookie and hasattr(self, "sid"):
+            self.send_header("Set-Cookie", f"workplace_session={self.sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def redirect(self, location):
+        self.send_response(303)
+        self.send_header("Location", location)
+        if hasattr(self, "sid"):
+            self.send_header("Set-Cookie", f"workplace_session={self.sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800")
+        self.end_headers()
