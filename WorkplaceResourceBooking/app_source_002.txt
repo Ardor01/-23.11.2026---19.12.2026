@@ -1,0 +1,97 @@
+    def send_file_bytes(self, data: bytes, filename: str, content_type: str):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def require_auth(self, user):
+        if user:
+            return True
+        self.redirect("/login")
+        return False
+
+    def require_admin(self, user):
+        if is_admin(user):
+            return True
+        self.send_html(page("Доступ запрещён", '<div class="auth"><div class="authbox"><h1>Доступ запрещён</h1><p>Этот раздел доступен только администратору.</p><a class="btn" href="/">Вернуться на главную</a></div></div>'))
+        return False
+
+    def check_csrf(self, form):
+        data = self.ensure_session()
+        token = form.get("csrf", "")
+        if not token or not secrets.compare_digest(token, data.get("csrf", "")):
+            self.send_html(page("Ошибка безопасности", '<div class="auth"><div class="authbox"><h1>Запрос отклонён</h1><p>Обновите страницу и повторите действие.</p><a class="btn" href="/">На главную</a></div></div>'), status=403)
+            return False
+        return True
+
+    def do_GET(self):
+        try:
+            user = self.current_user()
+            parsed = urlparse(self.path)
+            path = parsed.path
+            q = parse_qs(parsed.query)
+            msg = q.get("msg", [""])[0]
+            kind = q.get("kind", ["info"])[0]
+            if path == "/login":
+                if user:
+                    return self.redirect("/")
+                csrf = SESSIONS[self.sid]["csrf"]
+                body = f'''<div class="auth"><div class="authbox"><div class="brand">◈ <span>Workplace</span></div><h1>Вход в систему</h1><p class="sub">Войдите, чтобы просматривать расписание и бронировать общие ресурсы.</p>{f'<div class="alert err">{esc(msg)}</div>' if msg else ''}<form method="post" action="/login"><input type="hidden" name="csrf" value="{esc(csrf)}"><div class="field"><label>Электронная почта</label><input type="email" name="email" required autocomplete="username" placeholder="name@example.ru"></div><div class="field"><label>Пароль</label><input type="password" name="password" required autocomplete="current-password"></div><button class="btn" style="width:100%">Войти</button></form><p class="smalltext muted">Нет учётной записи? <a href="/register">Зарегистрироваться</a></p></div></div>'''
+                return self.send_html(page("Вход", body), set_cookie=True)
+            if path == "/register":
+                if user:
+                    return self.redirect("/")
+                csrf = SESSIONS[self.sid]["csrf"]
+                body = f'''<div class="auth"><div class="authbox"><div class="brand">◈ <span>Workplace</span></div><h1>Регистрация</h1><p class="sub">Новая учётная запись получает роль «Пользователь».</p>{f'<div class="alert err">{esc(msg)}</div>' if msg else ''}<form method="post" action="/register"><input type="hidden" name="csrf" value="{esc(csrf)}"><div class="field"><label>Фамилия и имя</label><input name="full_name" required minlength="2" maxlength="120" autocomplete="name"></div><div class="field"><label>Электронная почта</label><input type="email" name="email" required autocomplete="email"></div><div class="field"><label>Пароль (не менее 10 символов)</label><input type="password" name="password" required minlength="10" autocomplete="new-password"></div><div class="field"><label>Повторите пароль</label><input type="password" name="password2" required minlength="10" autocomplete="new-password"></div><button class="btn" style="width:100%">Создать учётную запись</button></form><p class="smalltext muted">Уже зарегистрированы? <a href="/login">Войти</a></p></div></div>'''
+                return self.send_html(page("Регистрация", body), set_cookie=True)
+            if path == "/export":
+                if not self.require_auth(user): return
+                return self.export_data(user, q)
+            if not self.require_auth(user): return
+            if path == "/":
+                return self.dashboard(user, msg, kind)
+            if path == "/calendar":
+                return self.calendar(user, q, msg, kind)
+            if path == "/bookings":
+                return self.bookings_page(user, q, msg, kind)
+            if path in ("/booking/new", "/booking/edit"):
+                return self.booking_form(user, path, q, msg)
+            if path == "/resources":
+                return self.resources_page(user, q, msg, kind)
+            if path == "/notifications":
+                return self.notifications_page(user, msg, kind)
+            if path == "/profile":
+                return self.profile_page(user, msg, kind)
+            if path == "/admin/users":
+                if not self.require_admin(user): return
+                return self.users_page(user, q, msg, kind)
+            if path == "/admin/logs":
+                if not self.require_admin(user): return
+                return self.logs_page(user, q, msg, kind)
+            if path == "/reports":
+                if not self.require_admin(user): return
+                return self.reports_page(user, msg, kind)
+            if path == "/admin/backup":
+                if not self.require_admin(user): return
+                return self.backup_page(user, msg, kind)
+            return self.send_html(page("Не найдено", '<div class="auth"><div class="authbox"><h1>Страница не найдена</h1><a class="btn" href="/">На главную</a></div></div>', user), 404)
+        except Exception as exc:
+            LOGGER.exception("GET %s failed", self.path)
+            self.send_html(page("Ошибка", '<div class="auth"><div class="authbox"><h1>Не удалось обработать запрос</h1><p>Подробности записаны в системный журнал.</p><a class="btn" href="/">На главную</a></div></div>'), 500)
+
+    def do_POST(self):
+        try:
+            user = self.current_user()
+            path = urlparse(self.path).path
+            form = self.form_data()
+            if not self.check_csrf(form): return
+            if path == "/login":
+                email = (form.get("email") or "").strip().lower()
+                password = form.get("password") or ""
+                row = query_one("SELECT u.*,r.name role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE lower(email)=lower(?)", (email,))
+                if not row or not row["is_active"] or not verify_password(password, row["password_hash"]):
+                    record_audit(self, row, "Неуспешный вход", "users", row["id"] if row else None, f"email={email}")
+                    return self.redirect("/login?" + urlencode({"msg": "Неверная электронная почта или пароль."}))
