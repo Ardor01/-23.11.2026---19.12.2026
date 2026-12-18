@@ -1,0 +1,30 @@
+                table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),colors.HexColor("#2457d6")),("GRID",(0,0),(-1,-1),.35,colors.HexColor("#d7deea")),("VALIGN",(0,0),(-1,-1),"TOP"),("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4),("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5)]))
+                story.append(table); doc.build(story)
+                self.send_file_bytes(bio.getvalue(),filename+".pdf","application/pdf")
+            except ImportError:
+                self.send_html(page("Экспорт недоступен",'<div class="auth"><div class="authbox"><h1>Не установлен reportlab</h1><p>Выполните pip install -r requirements.txt.</p></div></div>',user),500)
+
+
+def main():
+    bootstrap_credentials = init_db()
+    print("=" * 66)
+    print("Workplace — Resource Booking запущен")
+    print(f"Адрес: http://{APP_HOST}:{APP_PORT}")
+    if bootstrap_credentials:
+        email, temporary_password = bootstrap_credentials
+        print("Создана новая учётная запись администратора.")
+        print(f"Логин: {email}")
+        print(f"Одноразовый стартовый пароль: {temporary_password}")
+        print("Сохраните пароль: повторно он не отображается. После входа смените его в профиле.")
+    else:
+        print("База уже инициализирована. Используйте ранее созданную учётную запись.")
+    print("Для остановки нажмите Ctrl+C.")
+    print("=" * 66)
+    server=ThreadingHTTPServer((APP_HOST,APP_PORT),WorkplaceHandler)
+    try: server.serve_forever()
+    except KeyboardInterrupt: print("\nСервер остановлен.")
+    finally: server.server_close()
+
+
+if __name__ == "__main__":
+    main()
