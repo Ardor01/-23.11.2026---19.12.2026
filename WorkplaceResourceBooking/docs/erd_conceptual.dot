@@ -1,0 +1,12 @@
+digraph ConceptualER {
+ graph [rankdir=LR, bgcolor="white", pad="0.35", nodesep="0.65", ranksep="1.0", splines=ortho, fontname="DejaVu Sans", labelloc="t", label="Концептуальная ER-модель предметной области бронирования общих ресурсов", fontsize=18];
+ node [shape=box, style="rounded,filled", fillcolor="#f4f7fb", color="#486581", penwidth=1.5, fontname="DejaVu Sans", fontsize=11, margin="0.18,0.12"];
+ edge [fontname="DejaVu Sans", fontsize=10, color="#52627a", penwidth=1.4, dir=none];
+ Пользователь [label="Пользователь"]; Роль [label="Роль"]; Ресурс [label="Ресурс"]; Бронирование [label="Бронирование"]; Уведомление [label="Уведомление"]; ЗаписьЖурнала [label="Запись журнала действий"];
+ Роль -> Пользователь [taillabel="1", headlabel="0..*", label="назначается"];
+ Пользователь -> Бронирование [taillabel="1", headlabel="0..*", label="создаёт"];
+ Ресурс -> Бронирование [taillabel="1", headlabel="0..*", label="резервируется"];
+ Пользователь -> Ресурс [taillabel="0..1", headlabel="0..*", label="может отвечать за"];
+ Пользователь -> Уведомление [taillabel="1", headlabel="0..*", label="получает"];
+ Пользователь -> ЗаписьЖурнала [taillabel="0..1", headlabel="0..*", label="инициирует"];
+}
