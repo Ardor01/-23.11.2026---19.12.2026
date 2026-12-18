@@ -1,4 +1,4 @@
-name: Python tests
+name: Python tests and diagram validation
 
 on:
   push:
@@ -26,3 +26,12 @@ jobs:
       - name: Run unit tests
         working-directory: WorkplaceResourceBooking
         run: python -m unittest discover -s tests -v
+      - name: Install Graphviz
+        run: sudo apt-get update && sudo apt-get install -y graphviz
+      - name: Validate UML and ER diagrams
+        working-directory: WorkplaceResourceBooking/docs
+        run: |
+          for file in *.dot; do
+            echo "Validating $file"
+            dot -Tsvg "$file" -o /tmp/"${file%.dot}".svg
+          done
