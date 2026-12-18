@@ -14,8 +14,8 @@ digraph UCAdmin {
   backup [label="Создать / восстановить\nрезервную копию"];
   filters [label="Задать период и\nкритерии отбора"];
   {rank=same; login; bookings; resources; users; logs; reports; backup;}
-  {rank=same; filters;}
+  {rank=same; filters; export;}
  }
  admin -> login [dir=none]; admin -> bookings [dir=none]; admin -> resources [dir=none]; admin -> users [dir=none]; admin -> logs [dir=none]; admin -> reports [dir=none]; admin -> backup [dir=none];
- reports -> filters [style=dashed, label="«include»", color="#b57920", arrowhead=vee];
+ reports -> filters [style=dashed, label="«include»", color="#b57920", arrowhead=vee];\n export -> reports [style=dashed, label="«extend»", color="#3b8b65", arrowhead=vee];
 }
