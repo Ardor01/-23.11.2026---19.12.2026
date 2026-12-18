@@ -1,0 +1,78 @@
+            sql="""SELECT b.id,b.booking_date,b.start_time,b.end_time,b.title,b.purpose,r.name resource,u.full_name owner,b.participants,b.status FROM bookings b JOIN resources r ON r.id=b.resource_id JOIN users u ON u.id=b.user_id"""
+            args=()
+            if not is_admin(user): sql+=" WHERE b.user_id=?"; args=(user["id"],)
+            sql+=" ORDER BY b.booking_date,b.start_time"
+            rows=query_all(sql,args)
+            headers=["ID","Дата","Начало","Окончание","Название","Комментарий","Ресурс","Инициатор","Участники","Статус"]
+            data=[[r[k] for k in ["id","booking_date","start_time","end_time","title","purpose","resource","owner","participants","status"]] for r in rows]
+            title="Отчёт по бронированиям"
+        elif entity=="resources":
+            rows=query_all("SELECT id,name,resource_type,location,capacity,description,is_active,created_at FROM resources ORDER BY name")
+            headers=["ID","Наименование","Тип","Расположение","Вместимость","Описание","Активен","Создан"]
+            data=[[r[k] for k in ["id","name","resource_type","location","capacity","description","is_active","created_at"]] for r in rows]
+            title="Справочник ресурсов"
+        elif entity=="users":
+            rows=query_all("SELECT u.id,u.full_name,u.email,r.name role,u.is_active,u.created_at,u.last_login FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.id")
+            headers=["ID","Ф.И.О.","Email","Роль","Активен","Создан","Последний вход"]
+            data=[[r[k] for k in ["id","full_name","email","role","is_active","created_at","last_login"]] for r in rows]
+            title="Учётные записи пользователей"
+        else:
+            rows=query_all("SELECT a.id,a.created_at,coalesce(u.full_name,'Система') actor,a.action,a.entity,a.entity_id,a.details,a.ip_address FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id")
+            headers=["ID","Дата","Пользователь","Действие","Объект","ID объекта","Детали","IP"]
+            data=[[r[k] for k in ["id","created_at","actor","action","entity","entity_id","details","ip_address"]] for r in rows]
+            title="Журнал действий"
+        filename=f"{entity}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        if fmt=="csv":
+            out=io.StringIO(); writer=csv.writer(out,delimiter=";",lineterminator="\n"); writer.writerow(headers); writer.writerows(data)
+            self.send_file_bytes(out.getvalue().encode("utf-8-sig"),filename+".csv","text/csv; charset=utf-8")
+        elif fmt=="xlsx":
+            try:
+                from openpyxl import Workbook
+                from openpyxl.styles import Font, PatternFill, Alignment
+                wb=Workbook(); ws=wb.active; ws.title=entity[:31]; ws.append(headers)
+                for row in data: ws.append([str(v) if v is not None else "" for v in row])
+                for cell in ws[1]:
+                    cell.font=Font(bold=True,color="FFFFFF"); cell.fill=PatternFill("solid",fgColor="2457D6"); cell.alignment=Alignment(horizontal="center")
+                ws.freeze_panes="A2"; ws.auto_filter.ref=ws.dimensions
+                for col in ws.columns:
+                    letter=col[0].column_letter
+                    width=min(42,max(12,max(len(str(c.value or "")) for c in col)+2))
+                    ws.column_dimensions[letter].width=width
+                bio=io.BytesIO(); wb.save(bio)
+                self.send_file_bytes(bio.getvalue(),filename+".xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            except ImportError:
+                self.send_html(page("Экспорт недоступен",'<div class="auth"><div class="authbox"><h1>Не установлен openpyxl</h1><p>Выполните pip install -r requirements.txt.</p></div></div>',user),500)
+        elif fmt=="docx":
+            try:
+                from docx import Document
+                from docx.shared import Pt
+                doc=Document(); doc.add_heading(title,0); doc.add_paragraph(f"Сформировано: {datetime.now().strftime('%d.%m.%Y %H:%M')}")
+                table=doc.add_table(rows=1,cols=len(headers)); table.style="Table Grid"
+                for c,h in zip(table.rows[0].cells,headers): c.text=str(h)
+                for row in data:
+                    cells=table.add_row().cells
+                    for c,v in zip(cells,row): c.text="" if v is None else str(v)
+                bio=io.BytesIO(); doc.save(bio)
+                self.send_file_bytes(bio.getvalue(),filename+".docx","application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            except ImportError:
+                self.send_html(page("Экспорт недоступен",'<div class="auth"><div class="authbox"><h1>Не установлен python-docx</h1><p>Выполните pip install -r requirements.txt.</p></div></div>',user),500)
+        elif fmt=="pdf":
+            try:
+                from reportlab.lib import colors
+                from reportlab.lib.pagesizes import A4, landscape
+                from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+                from reportlab.lib.enums import TA_CENTER
+                from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+                from reportlab.pdfbase import pdfmetrics
+                from reportlab.pdfbase.ttfonts import TTFont
+                font_path=next((p for p in [r"C:\Windows\Fonts\arial.ttf",r"C:\Windows\Fonts\calibri.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"] if os.path.exists(p)),None)
+                bold_path=next((p for p in [r"C:\Windows\Fonts\arialbd.ttf",r"C:\Windows\Fonts\calibrib.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf","/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf"] if os.path.exists(p)),font_path)
+                if not font_path: raise RuntimeError("Не найден системный шрифт с поддержкой кириллицы.")
+                pdfmetrics.registerFont(TTFont("Workplace",font_path)); pdfmetrics.registerFont(TTFont("Workplace-Bold",bold_path))
+                bio=io.BytesIO(); doc=SimpleDocTemplate(bio,pagesize=landscape(A4),rightMargin=24,leftMargin=24,topMargin=28,bottomMargin=28)
+                styles=getSampleStyleSheet(); title_style=ParagraphStyle("RuTitle",parent=styles["Title"],fontName="Workplace-Bold",fontSize=16,leading=20,alignment=TA_CENTER,textColor=colors.HexColor("#17243a"))
+                cell=ParagraphStyle("RuCell",parent=styles["BodyText"],fontName="Workplace",fontSize=7,leading=9)
+                story=[Paragraph(esc(title),title_style),Spacer(1,10),Paragraph("Сформировано: "+datetime.now().strftime("%d.%m.%Y %H:%M"),cell),Spacer(1,10)]
+                grid=[[Paragraph(esc(x),ParagraphStyle("head",parent=cell,fontName="Workplace-Bold",textColor=colors.white)) for x in headers]]
+                grid += [[Paragraph(esc(v),cell) for v in row] for row in data]
+                widths=[(landscape(A4)[0]-48)/len(headers)]*len(headers
