@@ -1,0 +1,51 @@
+        stats_html = f'''<div class="cards"><div class="stat"><div class="n">{int(stats['total'] or 0)}</div><div class="k">Всего бронирований</div><div class="hint">Видимые записи</div></div><div class="stat"><div class="n">{int(stats['today'] or 0)}</div><div class="k">На сегодня</div><div class="hint">Подтверждённые записи</div></div><div class="stat"><div class="n">{active_resources}</div><div class="k">Активные ресурсы</div><div class="hint">Помещения и оборудование</div></div><div class="stat"><div class="n">{active_users if admin else int(stats['upcoming'] or 0)}</div><div class="k">{'Учётные записи' if admin else 'Предстоящие брони'}</div><div class="hint">{'Пользователи системы' if admin else 'Ваши будущие записи'}</div></div></div>'''
+        rows = "".join(f'''<tr><td><b>{esc(r['booking_date'])}</b><br><span class="muted smalltext">{esc(r['start_time'])}–{esc(r['end_time'])}</span></td><td>{esc(r['title'])}<br><span class="muted smalltext">{esc(r['resource_name'])}</span></td><td>{esc(r['full_name'])}</td><td><span class="badge green">Подтверждено</span></td></tr>''' for r in upcoming)
+        table = f'''<div class="tablewrap"><table><thead><tr><th>Дата и время</th><th>Встреча / ресурс</th><th>Инициатор</th><th>Статус</th></tr></thead><tbody>{rows if rows else '<tr><td colspan="4"><div class="empty">Предстоящих бронирований пока нет.</div></td></tr>'}</tbody></table></div>'''
+        content = f'''<div class="pagehead"><div><h1>Добро пожаловать, {esc(user['full_name'].split()[0])}</h1><div class="sub">Управляйте общими ресурсами и проверяйте расписание в одном месте.</div></div><a class="btn" href="/booking/new">＋ Новое бронирование</a></div>{stats_html}<div class="twocol"><section class="card"><div class="pagehead"><div><h2 style="font-size:18px;margin:0">Ближайшие бронирования</h2><div class="sub smalltext">Подтверждённые записи, начиная с сегодняшнего дня</div></div><a href="/bookings" class="btn secondary small">Все записи</a></div>{table}</section><section class="card"><h2 style="font-size:18px;margin:0 0 14px">Быстрые действия</h2><div class="list"><a class="listitem" href="/calendar"><span><strong>Открыть календарь</strong><span class="muted smalltext">Посмотреть занятость по дням</span></span><b>→</b></a><a class="listitem" href="/resources"><span><strong>Список ресурсов</strong><span class="muted smalltext">Найти переговорную или оборудование</span></span><b>→</b></a><a class="listitem" href="/notifications"><span><strong>Уведомления</strong><span class="muted smalltext">История сообщений о действиях</span></span><b>→</b></a></div><div class="notice smalltext">Рабочее время для бронирования: 09:00–18:00. Система блокирует пересекающиеся интервалы одного ресурса.</div></section></div>'''
+        return self.send_html(page("Обзор", content, user, "/", msg, kind))
+
+    def calendar(self, user, q, msg="", kind="info"):
+        try: offset = int(q.get("week", ["0"])[0])
+        except ValueError: offset = 0
+        offset = max(-520, min(520, offset))
+        today = date.today()
+        monday = today - timedelta(days=today.weekday()) + timedelta(weeks=offset)
+        days = [monday + timedelta(days=i) for i in range(7)]
+        start = days[0].isoformat(); end = days[-1].isoformat()
+        args = [start, end]
+        filter_user = ""
+        if not is_admin(user):
+            filter_user = " AND b.user_id=?"
+            args.append(user["id"])
+        rows = query_all(f"""SELECT b.*,r.name resource_name,u.full_name FROM bookings b JOIN resources r ON r.id=b.resource_id
+            JOIN users u ON u.id=b.user_id WHERE b.booking_date BETWEEN ? AND ? {filter_user}
+            ORDER BY b.booking_date,b.start_time""", tuple(args))
+        grouped = {d.isoformat(): [] for d in days}
+        for r in rows: grouped[r["booking_date"]].append(r)
+        day_names = ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"]
+        columns = ""
+        for i, d in enumerate(days):
+            events = "".join(f'''<div class="event {'cancel' if r['status']=='Отменено' else ''}"><b>{esc(r['start_time'])}–{esc(r['end_time'])}</b>{esc(r['title'])}<br><span>{esc(r['resource_name'])}</span></div>''' for r in grouped[d.isoformat()]) or '<div class="muted smalltext">Нет записей</div>'
+            columns += f'<div class="day"><div class="dayhead">{day_names[i]}<small>{d.strftime("%d.%m.%Y")}</small></div>{events}</div>'
+        previous = make_url("/calendar", week=offset-1); following = make_url("/calendar", week=offset+1)
+        content = f'''<div class="pagehead"><div><h1>Календарь бронирований</h1><div class="sub">Неделя с {monday.strftime('%d.%m.%Y')} по {days[-1].strftime('%d.%m.%Y')}</div></div><a class="btn" href="/booking/new">＋ Новое бронирование</a></div><div class="card"><div class="btnrow" style="justify-content:space-between;margin-bottom:14px"><div class="btnrow"><a class="btn secondary" href="{previous}">← Предыдущая</a><a class="btn secondary" href="/calendar">Текущая неделя</a><a class="btn secondary" href="{following}">Следующая →</a></div><span class="muted smalltext">{ 'Показаны все записи' if is_admin(user) else 'Показаны только ваши записи' }</span></div><div class="week">{columns}</div></div>'''
+        return self.send_html(page("Календарь", content, user, "/calendar", msg, kind))
+
+    def bookings_page(self, user, q, msg="", kind="info"):
+        search = (q.get("q", [""])[0] or "").strip()
+        start_date = q.get("from", [""])[0]
+        end_date = q.get("to", [""])[0]
+        resource_id = q.get("resource", [""])[0]
+        status = q.get("status", [""])[0]
+        sort = q.get("sort", ["date"])[0]
+        order_sql = {"date":"b.booking_date,b.start_time", "resource":"r.name,b.booking_date", "title":"b.title,b.booking_date"}.get(sort, "b.booking_date,b.start_time")
+        where = []; args = []
+        if not is_admin(user): where.append("b.user_id=?"); args.append(user["id"])
+        if search:
+            where.append("(b.title LIKE ? OR b.purpose LIKE ? OR r.name LIKE ? OR u.full_name LIKE ?)")
+            args.extend([f"%{search}%"]*4)
+        if start_date: where.append("b.booking_date>=?"); args.append(start_date)
+        if end_date: where.append("b.booking_date<=?"); args.append(end_date)
+        if resource_id.isdigit(): where.append("b.resource_id=?"); args.append(int(resource_id))
+        if status in ("Подтверждено", "Отменено"): where.append("b.status=?"); args.append(status)
+        sql_where = "WHERE " + " AND ".join(where) if where else ""
