@@ -14,10 +14,10 @@ digraph UCEmployee {
   check [label="Проверить поля и\nдоступность ресурса"];
   notify [label="Сформировать\nуведомление"];
   {rank=same; login; calendar; search; create; edit; notifications;}
-  {rank=same; check; notify;}
+  {rank=same; check; notify; mark_read;}
  }
  employee -> login [dir=none]; employee -> calendar [dir=none]; employee -> search [dir=none]; employee -> create [dir=none]; employee -> edit [dir=none]; employee -> notifications [dir=none];
- create -> check [style=dashed, label="«include»", color="#b57920", arrowhead=vee];
+ notifications -> mark_read [style=dashed, label="«extend»", color="#3b8b65", arrowhead=vee];\n create -> check [style=dashed, label="«include»", color="#b57920", arrowhead=vee];
  create -> notify [style=dashed, label="«include»", color="#b57920", arrowhead=vee];
  edit -> check [style=dashed, label="«include»", color="#b57920", arrowhead=vee];
 }
