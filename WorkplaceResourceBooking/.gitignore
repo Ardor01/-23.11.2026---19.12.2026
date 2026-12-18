@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+workplace.db
+workplace.db-shm
+workplace.db-wal
+backups/*.sqlite3
+logs/*.log
+.DS_Store
